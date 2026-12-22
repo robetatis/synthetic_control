@@ -23,23 +23,26 @@ Daily total logins, in two blocks with a gap in between (the gap is left as miss
 Regression with ARMA errors (`SARIMAX(1,0,1)` with exogenous regressors) on the log scale:
 
 $$
-\log y_t = \alpha_{b(t)} + \gamma_{b(t)}\,s_t + \sum_{d=1}^{6} w_d\,\mathbb{1}[\mathrm{dow}_t=d] + \sum_{k=1}^{K}\left(a_k\sin\tfrac{2\pi k\,\mathrm{doy}_t}{365.25} + b_k\cos\tfrac{2\pi k\,\mathrm{doy}_t}{365.25}\right) + \sum_j h_j H_{jt} + \sum_m \ell_m L_{mt} + \eta_t
+\log y_t = \alpha_A A_t + \alpha_B B_t + \gamma_A s_{A,t} + \gamma_B s_{B,t} + \sum_{d=1}^{6} w_d \mathbb{1}[\mathrm{dow}(t)=d] + \sum_{k=1}^{K}\left(a_k\sin\frac{2\pi k \cdot \mathrm{doy}(t)}{365.25} + b_k\cos\frac{2\pi k \cdot \mathrm{doy}(t)}{365.25}\right) + \sum_j h_j H_{jt} + \sum_m \ell_m L_{mt} + \eta_t
 $$
 
 $$
-\eta_t = \varphi\,\eta_{t-1} + \varepsilon_t + \psi\,\varepsilon_{t-1}, \qquad \varepsilon_t \sim \mathcal{N}(0,\sigma^2)
+\eta_t = \varphi \eta_{t-1} + \varepsilon_t + \psi \varepsilon_{t-1}, \qquad \varepsilon_t \sim \mathcal{N}(0,\sigma^2)
 $$
 
 | Term | Meaning |
 |---|---|
-| $\alpha_b$, $\gamma_b$ | block-specific level and linear trend ($s_t$ is time in years since the block start) |
+| $A_t$, $B_t$ | block indicators: 1 if day $t$ is in block A or B, else 0 |
+| $\alpha_A$, $\alpha_B$ | block-specific baseline level (log scale) |
+| $s_{A,t}$, $s_{B,t}$ | years since the block start inside that block, 0 outside |
+| $\gamma_A$, $\gamma_B$ | block-specific linear trend (log change per year) |
 | $w_d$ | weekday effects (Sunday is the reference) |
 | $a_k$, $b_k$ | annual seasonality as Fourier terms, $K=2$ |
 | $H_{jt}$ | holiday dummies: Christmas 24/25/26, New Year, Good Friday, Easter Monday, May Day, US Independence Day, US Thanksgiving, Black Friday, Cyber Monday and the BFCM weekend |
 | $L_{mt}$ | permanent steps for two product launches (2019-04-25 and 2022-09-27) |
 | $\eta_t$ | ARMA(1,1) errors |
 
-**Why log:** effects are proportional to the level, so they become additive on the log scale. This replaced a raw-scale model with many hand-patched interactions. A coefficient $\beta$ reads as a relative change $e^{\beta}-1$, and $e^{\hat y}$ is the median prediction.
+**Why log:** effects are proportional to the level, so they multiply a baseline instead of adding to it. On the log scale they become additive. This replaced a raw-scale model with many hand-patched interactions. A coefficient $\beta$ reads as a relative change $e^{\beta}-1$, and $e^{\hat y}$ is the median prediction.
 
 **Treatment effect:** $\hat\delta=\log(\text{actual}/\text{counterfactual})$, so the percent change is $e^{\hat\delta}-1$.
 

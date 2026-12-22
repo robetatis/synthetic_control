@@ -104,37 +104,6 @@ def _add_block_dummies_slope(df:pd.DataFrame) -> pd.DataFrame:
     
     return df
 
-def _add_weekday_block_dummies_intercept(df:pd.DataFrame) -> pd.DataFrame:
-    # weekday_0 = Monday, we exclude sunday (6 in range(0, 6) to avoid collinearity with any other OHE column groups)
-    for weekday_number in range(0, 6):
-        for block in BLOCK_PERIODS.keys():
-            df[f'weekday_{weekday_number}_block_{block}'] = (
-                (df.index.day_of_week == weekday_number).astype(float) * df[f'block_{block}_intercept']
-            )
-    return df
-
-def _add_seasonal_weekday_weekend_block_dummies(df: pd.DataFrame, K: int) -> pd.DataFrame:
-    doy = df.index.day_of_year
-    dow = df.index.day_of_week
-    groups = {
-        "weekday": (dow <= 4).astype(float),
-        "weekend": (dow > 4).astype(float),
-    }
-    for k in range(1, K + 1):
-        angle = 2.0 * np.pi * k * doy / 365.25
-        for group, mask in groups.items():
-            for block in BLOCK_PERIODS.keys():
-                b = df[f"block_{block}_intercept"]
-                df[f"seasonal_sin_k_{k}_{group}_block_{block}"] = np.sin(angle) * mask * b
-                df[f"seasonal_cos_k_{k}_{group}_block_{block}"] = np.cos(angle) * mask * b
-    return df
-
-def _add_weekend_block_slopes(df: pd.DataFrame) -> pd.DataFrame:
-    weekend = (df.index.day_of_week > 4).astype(float)
-    for block in BLOCK_PERIODS.keys():
-        df[f"weekend_slope_block_{block}"] = weekend * df[f"block_{block}_slope"]
-    return df
-
 def _add_weekday_dummies(df: pd.DataFrame) -> pd.DataFrame:
     for d in range(0, 6):  # Mon..Sat, Sunday = reference
         df[f"weekday_{d}"] = (df.index.day_of_week == d).astype(float)
@@ -262,13 +231,10 @@ def run_preprocessing():
     df = _compute_total_logins(df_raw)
     df = _add_block_dummies_intercept(df)
     df = _add_block_dummies_slope(df)
-#    df = _add_weekday_block_dummies_intercept(df)
-#    df = _add_seasonal_weekday_weekend_block_dummies(df, K=2)
     df = _add_weekday_dummies(df)
     df = _add_seasonal(df, K=2)
     df = _add_holidays(df)
     df = _add_launches(df)
-#    df = _add_weekend_block_slopes(df)
 
     return df
 
@@ -284,7 +250,7 @@ def _plot_resid_acf(res: SARIMAXResultsWrapper, png_name: str, lags: int = 30) -
 def run_postprocessing(df:pd.DataFrame, results:SARIMAXResultsWrapper) -> None:
     print(results.summary())
     _plot_residual_hist_weekend(df, results, 'residual_histogram.png', bins=40)
-    _plot_fit(df, results, "model_fit.png", "2018-01-01", "2019-06-30")
+    _plot_fit(df, results, "model_fit.png", "2018-01-01", "2023-06-30")
     _plot_fitted_vs_resid(df, results, 'fitted_vs_res.png')
     _plot_obs_vs_pred(df, results, "obs_vs_pred.png")
     _plot_resid_acf(results, 'acf_residuals.png')
