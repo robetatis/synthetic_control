@@ -264,6 +264,8 @@ def run_preprocessing():
     df = _add_block_dummies_slope(df)
 #    df = _add_weekday_block_dummies_intercept(df)
 #    df = _add_seasonal_weekday_weekend_block_dummies(df, K=2)
+    df = _add_weekday_dummies(df)
+    df = _add_seasonal(df, K=2)
     df = _add_holidays(df)
     df = _add_launches(df)
 #    df = _add_weekend_block_slopes(df)
