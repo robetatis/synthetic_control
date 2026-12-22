@@ -99,8 +99,8 @@ def _add_block_dummies_slope(df:pd.DataFrame) -> pd.DataFrame:
     delta_A = df.index - block_A_start
     delta_B = df.index - block_B_start
     
-    df['block_A_slope'] = np.where(df['block_A_intercept'] == 1.0, delta_A.days, 0.0)
-    df['block_B_slope'] = np.where(df['block_B_intercept'] == 1.0, delta_B.days, 0.0)
+    df['block_A_slope'] = np.where(df['block_A_intercept'] == 1.0, delta_A.days/365.25, 0.0)
+    df['block_B_slope'] = np.where(df['block_B_intercept'] == 1.0, delta_B.days/365.25, 0.0)
     
     return df
 
@@ -133,6 +133,19 @@ def _add_weekend_block_slopes(df: pd.DataFrame) -> pd.DataFrame:
     weekend = (df.index.day_of_week > 4).astype(float)
     for block in BLOCK_PERIODS.keys():
         df[f"weekend_slope_block_{block}"] = weekend * df[f"block_{block}_slope"]
+    return df
+
+def _add_weekday_dummies(df: pd.DataFrame) -> pd.DataFrame:
+    for d in range(0, 6):  # Mon..Sat, Sunday = reference
+        df[f"weekday_{d}"] = (df.index.day_of_week == d).astype(float)
+    return df
+
+def _add_seasonal(df: pd.DataFrame, K: int) -> pd.DataFrame:
+    doy = df.index.day_of_year
+    for k in range(1, K + 1):
+        angle = 2.0 * np.pi * k * doy / 365.25
+        df[f"seasonal_sin_{k}"] = np.sin(angle)
+        df[f"seasonal_cos_{k}"] = np.cos(angle)
     return df
 
 def _us_thanksgiving(year: int) -> pd.Timestamp:
@@ -168,19 +181,24 @@ def _add_launches(df: pd.DataFrame) -> pd.DataFrame:
 def _get_exog_columns(df:pd.DataFrame, endog_column:str) -> list:
     return [col for col in df.columns if col != endog_column]
 
-def fit_model(df:pd.DataFrame) -> SARIMAXResultsWrapper:
+def fit_model(df:pd.DataFrame, order: tuple = (1,0,1)) -> SARIMAXResultsWrapper:
     train = df.loc[:TRAIN_END]
     exog_cols = _get_exog_columns(train, endog_column="logins")
     model = SARIMAX(
-        train["logins"],
+        np.log(train["logins"]),
         exog=train[exog_cols],
-        order=(1, 0, 1),
+        order=order,
         trend="n"
     )
-    return model.fit()
+    return model.fit(maxiter=500)
 
-def _plot_residual_hist_weekend(res:SARIMAXResultsWrapper, png_name:str, bins:int=40) -> None:
-    resid = res.resid.dropna()
+def _raw_fit_and_resid(df: pd.DataFrame, res: SARIMAXResultsWrapper):
+    fitted = np.exp(res.fittedvalues)
+    resid = (df["logins"] - fitted).dropna()
+    return fitted.loc[resid.index], resid
+
+def _plot_residual_hist_weekend(df:pd.DataFrame, res:SARIMAXResultsWrapper, png_name:str, bins:int=40) -> None:
+    _, resid = _raw_fit_and_resid(df, res)
     is_weekend = resid.index.dayofweek >= 5
     fig, ax = plt.subplots(figsize=(8, 4))
     ax.hist([resid[~is_weekend], resid[is_weekend]], bins=bins, stacked=True,
@@ -197,7 +215,7 @@ def _plot_fit(df:pd.DataFrame, res:SARIMAXResultsWrapper, png_name:str, xmin:str
     exog_cols = _get_exog_columns(df, endog_column="logins")
     beta = res.params[exog_cols]
     in_block = (df["block_A_intercept"] + df["block_B_intercept"]) > 0
-    fitted = (df[exog_cols] @ beta).where(in_block & (df.index <= TRAIN_END))
+    fitted = np.exp(df[exog_cols] @ beta).where(in_block & (df.index <= TRAIN_END))
 
     fig, ax = plt.subplots(figsize=(12, 4))
     ax.plot(df.index, df["logins"], lw=1.5, label="observed")
@@ -209,10 +227,9 @@ def _plot_fit(df:pd.DataFrame, res:SARIMAXResultsWrapper, png_name:str, xmin:str
     fig.savefig(OUT_DIR / png_name, dpi=150)
     plt.close(fig)
 
-def _plot_fitted_vs_resid(res: SARIMAXResultsWrapper, png_name: str) -> None:
-    resid = res.resid.dropna()
-    fitted = res.fittedvalues.loc[resid.index]
+def _plot_fitted_vs_resid(df:pd.DataFrame, res: SARIMAXResultsWrapper, png_name: str) -> None:
 
+    fitted, resid = _raw_fit_and_resid(df, res)
     fig, ax = plt.subplots(figsize=(8, 4))
     ax.scatter(fitted, resid, s=6, alpha=0.4)
     ax.axhline(0, color="k", lw=1)
@@ -227,7 +244,7 @@ def _plot_obs_vs_pred(df:pd.DataFrame, results:SARIMAXResultsWrapper, png_name:s
     exog_cols = _get_exog_columns(df, endog_column="logins")
     beta = results.params[exog_cols]
     in_block = (df["block_A_intercept"] + df["block_B_intercept"]) > 0
-    fitted = (df[exog_cols] @ beta).where(in_block & (df.index <= TRAIN_END))
+    fitted = np.exp(df[exog_cols] @ beta).where(in_block & (df.index <= TRAIN_END))
 
     ymin = np.min((np.min(df['logins']), np.min(fitted)))
     ymax = np.max((np.max(df['logins']), np.max(fitted)))
@@ -245,11 +262,11 @@ def run_preprocessing():
     df = _compute_total_logins(df_raw)
     df = _add_block_dummies_intercept(df)
     df = _add_block_dummies_slope(df)
-    df = _add_weekday_block_dummies_intercept(df)
-    df = _add_seasonal_weekday_weekend_block_dummies(df, K=2)
+#    df = _add_weekday_block_dummies_intercept(df)
+#    df = _add_seasonal_weekday_weekend_block_dummies(df, K=2)
     df = _add_holidays(df)
     df = _add_launches(df)
-    df = _add_weekend_block_slopes(df)
+#    df = _add_weekend_block_slopes(df)
 
     return df
 
@@ -264,16 +281,16 @@ def _plot_resid_acf(res: SARIMAXResultsWrapper, png_name: str, lags: int = 30) -
 
 def run_postprocessing(df:pd.DataFrame, results:SARIMAXResultsWrapper) -> None:
     print(results.summary())
-    _plot_residual_hist_weekend(results, 'residual_histogram.png', bins=40)
+    _plot_residual_hist_weekend(df, results, 'residual_histogram.png', bins=40)
     _plot_fit(df, results, "model_fit.png", "2018-01-01", "2019-06-30")
-    _plot_fitted_vs_resid(results, 'fitted_vs_res.png')
+    _plot_fitted_vs_resid(df, results, 'fitted_vs_res.png')
     _plot_obs_vs_pred(df, results, "obs_vs_pred.png")
     _plot_resid_acf(results, 'acf_residuals.png')
     
 
 def main():
     df = run_preprocessing()
-    res = fit_model(df)
+    res = fit_model(df, (1, 0, 1))
     run_postprocessing(df, res)
 
 
