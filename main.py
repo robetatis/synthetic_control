@@ -3,12 +3,12 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-from collections import defaultdict
+import matplotlib.dates as mdates
 from dateutil.easter import easter
 from statsmodels.tsa.statespace.sarimax import SARIMAX, SARIMAXResultsWrapper
 from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
 from statsmodels.iolib.smpickle import load_pickle
-from scipy.stats import gaussian_kde
+
 
 ZIP_PATH = Path("case_study_data.zip")
 OUT_DIR = Path(".")
@@ -258,39 +258,38 @@ def load_model(model_name) -> SARIMAXResultsWrapper:
     return load_pickle(model_name)
 
 def run_placebo_test(df):
-    error_placebo = defaultdict(defaultdict)
+
+    sims_errors = {}
     for year, placebo_period in PLACEBO_PERIODS.items():
         df_pre_placebo = df[df.index < placebo_period['start']]
         df_placebo = df.loc[placebo_period['start']:placebo_period['end']]
         res = fit_model(df_pre_placebo, MODEL_ORDER)
-        forecast = res.forecast(steps=len(df_placebo), exog=df_placebo[res.model.exog_names])
-        actual = df_placebo['logins']
-        error_log_scale = np.log(actual) - forecast
-        error_relative = np.exp(error_log_scale) - 1
-        error_placebo['relative'][year] = error_relative
-        error_placebo['log'][year] = error_log_scale
+        actual = np.log(df_placebo['logins'])
+        n = len(df_placebo)
+        sims = res.simulate(nsimulations=n, anchor="end", repetitions=2000, exog=df_placebo[res.model.exog_names])
+        sims_array = np.asarray(sims).reshape(n, -1)
+        sims_errors[year] = pd.DataFrame(actual.to_numpy()[:, None] - sims_array, index=df_placebo.index)
+        log_error_means = sims_errors[year].mean(axis=0) # one mean per simulated path
+        print(year, log_error_means.shape)
 
-    fig, ax = plt.subplots(figsize=(10, 4))
-    for year in error_placebo['relative'].keys():
-        ax.plot(error_placebo['relative'][year].values*100.0, label=year)
-        ax.set_ylabel('Relative error = 100(actual/forecast - 1)')
-        ax.set_xlabel('Day in June')
-        ax.axhline(y=0, color='black', linestyle='--')
-        ax.legend()
-    plt.savefig('placebo_errors.png')
+        # the test is the mean of the 2k means and their stdev
+        mean_log_errors = np.mean(log_error_means)
+        std_log_errors = np.std(log_error_means)
+        print("Placebo test --------------")
+        print(f"mean +/- std of 2k simulations: {mean_log_errors:.4f} +/- {std_log_errors:.4f}")
+        print(f"z-value: {mean_log_errors/(std_log_errors):.3f}")
 
-    fig, ax = plt.subplots(figsize=(10, 4))
-    all_err = np.concatenate([e.values for e in error_placebo['relative'].values()]) * 100.0
-    grid = np.linspace(all_err.min() - 2, all_err.max() + 2, 400)
-    for year, err in error_placebo['relative'].items():
-        e = err.values * 100.0
-        line, = ax.plot(grid, gaussian_kde(e)(grid), label=year)
-        ax.axvline(e.mean(), color=line.get_color(), linestyle=':')   # that year's mean error
-    ax.axvline(0, color='black', linestyle='--')
-    ax.set_xlabel('Relative error = 100(actual/forecast - 1)')
-    ax.set_ylabel('Density')
-    ax.legend()
-    plt.savefig('placebo_errors_kde.png')
+
+    fig, ax = plt.subplots(2, 1, figsize=(9, 5))
+    for i, year in enumerate(sims_errors):
+        ax[i].set_title(f"Log errors in 2k simulations, {year}")
+        for j in range(50):
+            ax[i].plot(sims_errors[year].index, sims_errors[year].iloc[:, j], color='gray', alpha=0.3)
+        ax[i].axhline(y=0, color='black')
+        ax[i].xaxis.set_major_formatter(mdates.DateFormatter('%Y\n%m-%d'))
+    plt.tight_layout()
+    plt.savefig('placebo_sim_errors.png')
+
 
 def main():
     df = run_preprocessing()
