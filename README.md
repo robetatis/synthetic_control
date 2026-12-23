@@ -166,10 +166,12 @@ The June forecast is 30 steps ahead of the last observed day. The AR(1) correcti
 
 ### Results
 
-| Year | Observed June mean error | Null 95% range | Daily sd, observed vs simulated |
-|---|---|---|---|
-| 2022 | −0.8% | −1.9% to +1.9% | 3.3% vs 3.8% |
-| 2019 | to be added | to be added | to be added |
+| Year | Observed June mean error | Null sd of the June mean | z | Null 95% range |
+|---|---|---|---|---|
+| 2019 | +1.0% | 0.83% | +1.24 | about ±1.6% |
+| 2022 | −0.8% | 0.97% | −0.84 | about ±1.9% |
+
+For 2022 the observed daily sd was 3.3% vs 3.8% simulated. The null sd of the June mean is about 0.8–1.0%, so with fixed parameters an effect has to exceed about ±1.6–1.9% to separate from noise, and about ±2.3–2.7% to be detected at 80% power. This is a rough figure and will widen with parameter uncertainty.
 
 The null sd of the June mean is about 1%, so with fixed parameters an effect has to exceed about ±2% to separate from noise, and about ±2.7% to be detected at 80% power. This is a rough figure and will widen with parameter uncertainty.
 
