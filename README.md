@@ -131,32 +131,67 @@ Open points:
 ![Residual histogram](residual_histogram.png)
 ![Residual ACF/PACF](acf_residuals.png)
 
-## Placebo backtest
+## Placebo test
 
-To see how well the model forecasts a month it has not seen, it is run on two untreated Junes with an expanding window. The origin is May 31 of the year. The model is trained on all data before June 1, including earlier Junes, and forecasts that June. This is how the real June 2023 forecast works, with no data after the origin.
+**Goal:** find out whether the method (model plus comparison with the actuals) would report an effect in a month where none exists. A false effect can come from unexplained variation, such as missing terms, level drift or noise that the model underestimates.
+
+### Design: expanding window
+
+To mimic real use, each placebo uses only data that would have existed at the time. The origin is May 31 of the year, the model is trained on everything before June 1 (including earlier Junes), and it forecasts that June. The gap days are NaN rows, which the Kalman filter skips without update or likelihood term.
 
 | Placebo | Trains on |
 |---|---|
 | June 2019 | 2018-01-01 to 2019-05-31 |
 | June 2022 | everything before 2022-06-01 (block A in full, then Jan–May 2022) |
 
-The error for each day is $\log(\text{actual}/\text{forecast})$, reported as the relative error $e^{\text{err}}-1$. For an untreated month, the mean of this error over June is the false effect the method would find.
+June 2018 cannot be tested because nothing precedes it. It serves as training data for the later origins.
+
+The June forecast is 30 steps ahead of the last observed day. The AR(1) correction decays by $\varphi \approx 0.64$ per day, so for most of June the forecast is the regression part $X\beta$ alone. The one-step in-sample error ($\sigma \approx 3.7\%$) therefore understates the real forecast error.
+
+### Logic
+
+1. **Error.** On the log scale, $\text{err}_t = \log y_t - \hat f_t$, where $\hat f_t$ is the forecast (the expected log value). Since $\text{err}_t = \log(y_t/e^{\hat f_t})$, the relative error is $e^{\text{err}_t}-1$. The June effect is $e^{\overline{\text{err}}}-1$.
+2. **Why not compare the forecast to the actuals directly?** The forecast is the mean of each day's distribution, and the observed series is one draw from a sequence of autocorrelated distributions. The 30 daily errors are not independent, so $\text{sd}/\sqrt{30}$ is wrong.
+3. **Null distribution by simulation.** From the fitted model, 2000 June paths are simulated (`res.simulate`, `anchor="end"`, with the June exog), starting where the training data ended. Their autocorrelation comes from the estimated ARMA structure. The 30-day paths are centered on the forecast.
+4. **Compare like with like.** For each path, subtract it from the observed series and average over the 30 days. This gives 2000 values of the June-mean error. Their spread is how far the June mean wanders by chance if the model is right and nothing happened.
+5. **Test statistic.** $z = \text{mean}/\text{sd}$ of the 2000 values. This is a z-score, the distance of the observed June mean from the null center in null standard deviations. It does **not** use $\text{sd}/\sqrt{2000}$, because the number of simulated paths is arbitrary and would only inflate z.
+6. **Pass criterion.** The placebo passes if the observed June mean is within the central 95% of the null (|z| below about 2). A Monte Carlo p-value (share of null means at least as extreme) avoids assuming normality.
+
+### What a pass means, and what it does not
+
+- The decision rule for June 2023 will be "an effect is detected if the observed June mean falls outside the null range". By construction this gives 5% false positives **if the model is right**. The placebo tests that "if". If real untreated Junes fall outside the null range, the model has missing terms or underestimates the variance, and the real false-positive rate is higher.
+- The null comes from the fitted model, not from the true data-generating process, so it is only as good as the model's noise assumptions. The untreated Junes are real draws from the true process, so they serve as the check.
+- Two placebo Junes are only two real draws, so this catches gross problems but does not prove calibration. More placebo windows (rolling origins over other months) would give an empirical null without the model assumption.
+- In this step the fitted parameters are treated as exact. Parameter uncertainty (mainly the block B level, SE about 0.6%) will widen the null range.
+
+### Results
+
+| Year | Observed June mean error | Null 95% range | Daily sd, observed vs simulated |
+|---|---|---|---|
+| 2022 | −0.8% | −1.9% to +1.9% | 3.3% vs 3.8% |
+| 2019 | to be added | to be added | to be added |
+
+The null sd of the June mean is about 1%, so with fixed parameters an effect has to exceed about ±2% to separate from noise, and about ±2.7% to be detected at 80% power. This is a rough figure and will widen with parameter uncertainty.
 
 ![Daily relative forecast error, June 2019 and June 2022](placebo_errors.png)
 ![Kernel density of the daily relative errors](placebo_errors_kde.png)
+![Log errors of 2000 simulated Junes against the observed series](placebo_sim_errors.png)
 
 From the plots:
 
 - Daily errors are mostly within ±5%.
 - The mean errors of the two years have opposite signs, which looks like noise, not a consistent bias.
-- June 2022 drifts within the month, below zero early and above zero late. Its daily errors are strongly autocorrelated, so the 30 days are fewer than 30 independent observations.
+- June 2022 drifts within the month, below zero early and above zero late, so its daily errors are strongly autocorrelated.
 
 ## Remaining
 
 - [x] Run the simplified shared model (no interactions) and confirm the fit is as good
 - [x] Placebo forecasts for June 2019 and June 2022 from past data only
-- [ ] Per-year June mean error and daily sd, with an uncertainty estimate that accounts for autocorrelation (simulation from the fitted model)
-- [ ] Minimum detectable effect from the placebo errors
+- [x] Null distribution by simulation, z-score, and pass criterion (fixed parameters)
+- [ ] Add the 2019 numbers to the results table
+- [ ] Parameter draws from the estimated covariance in the simulation
+- [ ] Minimum detectable effect from the final null range
+- [ ] Optional: more placebo windows (rolling origins) for an empirical null
 - [ ] Drop null terms (Black Friday, Cyber Monday, BFCM weekend, launches) and compare AIC/BIC
 - [ ] Re-check K and the ARMA order (AIC/BIC)
 - [ ] Check whether the residual variance differs by block (H = 0.70)
