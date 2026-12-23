@@ -16,7 +16,7 @@ Daily total logins, in two blocks with a gap in between (the gap is left as miss
 
 - The model is fitted on data up to 2023-05-31.
 - The treatment window is June 2023.
-- June of 2018, 2019 and 2022 serves as untreated placebo windows.
+- June of 2019 and 2022 serve as untreated placebo windows.
 
 ## Model
 
@@ -131,12 +131,34 @@ Open points:
 ![Residual histogram](residual_histogram.png)
 ![Residual ACF/PACF](acf_residuals.png)
 
+## Placebo backtest
+
+To see how well the model forecasts a month it has not seen, it is run on two untreated Junes with an expanding window. The origin is May 31 of the year. The model is trained on all data before June 1, including earlier Junes, and forecasts that June. This is how the real June 2023 forecast works, with no data after the origin.
+
+| Placebo | Trains on |
+|---|---|
+| June 2019 | 2018-01-01 to 2019-05-31 |
+| June 2022 | everything before 2022-06-01 (block A in full, then Jan–May 2022) |
+
+The error for each day is $\log(\text{actual}/\text{forecast})$, reported as the relative error $e^{\text{err}}-1$. For an untreated month, the mean of this error over June is the false effect the method would find.
+
+![Daily relative forecast error, June 2019 and June 2022](placebo_errors.png)
+![Kernel density of the daily relative errors](placebo_errors_kde.png)
+
+From the plots:
+
+- Daily errors are mostly within ±5%.
+- The mean errors of the two years have opposite signs, which looks like noise, not a consistent bias.
+- June 2022 drifts within the month, below zero early and above zero late. Its daily errors are strongly autocorrelated, so the 30 days are fewer than 30 independent observations.
+
 ## Remaining
 
 - [x] Run the simplified shared model (no interactions) and confirm the fit is as good
+- [x] Placebo forecasts for June 2019 and June 2022 from past data only
+- [ ] Per-year June mean error and daily sd, with an uncertainty estimate that accounts for autocorrelation (simulation from the fitted model)
+- [ ] Minimum detectable effect from the placebo errors
 - [ ] Drop null terms (Black Friday, Cyber Monday, BFCM weekend, launches) and compare AIC/BIC
 - [ ] Re-check K and the ARMA order (AIC/BIC)
 - [ ] Check whether the residual variance differs by block (H = 0.70)
-- [ ] Placebo backtest: hide June of 2018, 2019 and 2022, refit, forecast, and measure forecast error and minimum detectable effect
 - [ ] Forecast June 2023 and estimate the effect with an interval
 - [ ] Uncertainty with autocorrelation-robust errors

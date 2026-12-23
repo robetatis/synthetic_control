@@ -3,10 +3,12 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+from collections import defaultdict
 from dateutil.easter import easter
 from statsmodels.tsa.statespace.sarimax import SARIMAX, SARIMAXResultsWrapper
 from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
-
+from statsmodels.iolib.smpickle import load_pickle
+from scipy.stats import gaussian_kde
 
 ZIP_PATH = Path("case_study_data.zip")
 OUT_DIR = Path(".")
@@ -16,15 +18,7 @@ BLOCK_PERIODS = {
     "B": {"start": "2022-01-01", "end": "2023-06-30"},
 }
 
-PRE_TREATMENT_PERIODS = {
-    "2018": {"start": "2018-01-01", "end": "2018-05-31"},
-    "2019": {"start": "2019-01-01", "end": "2019-05-31"},
-    "2022": {"start": "2022-01-01", "end": "2022-05-31"},
-    "2023": {"start": "2023-01-01", "end": "2023-05-31"},
-}
-
-TREATMENT_PERIODS_CONTROL = {
-    "2018": {"start": "2018-06-01", "end": "2018-06-30"},
+PLACEBO_PERIODS = {
     "2019": {"start": "2019-06-01", "end": "2019-06-30"},
     "2022": {"start": "2022-06-01", "end": "2022-06-30"},
 }
@@ -64,6 +58,8 @@ LAUNCHES = {
     "launch_tap_chip": {"start": "2019-04-25", "block": "A"},
     "launch_pos_go": {"start": "2022-09-27", "block": "B"},
 }
+
+MODEL_ORDER = (1, 0, 1)
 
 def _unzip_data(zip_path:Path, out_dir:Path) -> None:
 
@@ -254,12 +250,53 @@ def run_postprocessing(df:pd.DataFrame, results:SARIMAXResultsWrapper) -> None:
     _plot_fitted_vs_resid(df, results, 'fitted_vs_res.png')
     _plot_obs_vs_pred(df, results, "obs_vs_pred.png")
     _plot_resid_acf(results, 'acf_residuals.png')
-    
+
+def save_model(res:SARIMAXResultsWrapper, model_name:str) -> None:
+    res.save(model_name)
+
+def load_model(model_name) -> SARIMAXResultsWrapper:
+    return load_pickle(model_name)
+
+def run_placebo_test(df):
+    error_placebo = defaultdict(defaultdict)
+    for year, placebo_period in PLACEBO_PERIODS.items():
+        df_pre_placebo = df[df.index < placebo_period['start']]
+        df_placebo = df.loc[placebo_period['start']:placebo_period['end']]
+        res = fit_model(df_pre_placebo, MODEL_ORDER)
+        forecast = res.forecast(steps=len(df_placebo), exog=df_placebo[res.model.exog_names])
+        actual = df_placebo['logins']
+        error_log_scale = np.log(actual) - forecast
+        error_relative = np.exp(error_log_scale) - 1
+        error_placebo['relative'][year] = error_relative
+        error_placebo['log'][year] = error_log_scale
+
+    fig, ax = plt.subplots(figsize=(10, 4))
+    for year in error_placebo['relative'].keys():
+        ax.plot(error_placebo['relative'][year].values*100.0, label=year)
+        ax.set_ylabel('Relative error = 100(actual/forecast - 1)')
+        ax.set_xlabel('Day in June')
+        ax.axhline(y=0, color='black', linestyle='--')
+        ax.legend()
+    plt.savefig('placebo_errors.png')
+
+    fig, ax = plt.subplots(figsize=(10, 4))
+    all_err = np.concatenate([e.values for e in error_placebo['relative'].values()]) * 100.0
+    grid = np.linspace(all_err.min() - 2, all_err.max() + 2, 400)
+    for year, err in error_placebo['relative'].items():
+        e = err.values * 100.0
+        line, = ax.plot(grid, gaussian_kde(e)(grid), label=year)
+        ax.axvline(e.mean(), color=line.get_color(), linestyle=':')   # that year's mean error
+    ax.axvline(0, color='black', linestyle='--')
+    ax.set_xlabel('Relative error = 100(actual/forecast - 1)')
+    ax.set_ylabel('Density')
+    ax.legend()
+    plt.savefig('placebo_errors_kde.png')
 
 def main():
     df = run_preprocessing()
-    res = fit_model(df, (1, 0, 1))
-    run_postprocessing(df, res)
+    run_placebo_test(df)
+    #res = fit_model(df, MODEL_ORDER)
+    #run_postprocessing(df, res)
 
 
 if __name__ == "__main__":
