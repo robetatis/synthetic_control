@@ -189,8 +189,6 @@ Both placebos pass, and the errors have opposite signs, which looks like noise a
 
 The null sd of the June mean is about 0.8–1.0%, so with fixed parameters an effect has to exceed about ±1.6–1.9% to separate from noise, and about ±2.3–2.8% to be detected at 80% power. This is a rough figure and will widen with parameter uncertainty.
 
-![Daily relative forecast error, June 2019 and June 2022](placebo_errors.png)
-![Kernel density of the daily relative errors](placebo_errors_kde.png)
 ![Log errors of 2000 simulated Junes against the observed series](placebo_sim_errors.png)
 
 From the plots:
