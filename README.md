@@ -46,15 +46,15 @@ $$
 
 ## Results so far
 
-Shared model (no block interactions), fitted through 2023-05-31, 28 regression coefficients:
+Shared model (no block interactions), $K=2$, fitted through 2023-05-31, 28 regression coefficients:
 
 ```
                               SARIMAX Results                                
 ==============================================================================
 Dep. Variable:                 logins   No. Observations:                 1977
 Model:               SARIMAX(1, 0, 1)   Log Likelihood                2346.186
-Date:                Tue, 22 Dec 2026   AIC                          -4630.372
-Time:                        11:38:57   BIC                          -4457.103
+Date:                Thu, 24 Dec 2026   AIC                          -4630.372
+Time:                        11:54:35   BIC                          -4457.103
 Sample:                    01-01-2018   HQIC                         -4566.714
                          - 05-31-2023                                         
 Covariance Type:                  opg                                         
@@ -122,6 +122,19 @@ Open points:
 
 - The heteroskedasticity test is still significant (H = 0.70, p < 0.001). Later residuals are less noisy than earlier ones.
 - The standard errors are OPG-based and likely too optimistic under autocorrelation.
+- In the fit plot the weekday peaks look slightly below the observed ones. The plotted line is the regression part only, and the observed line is drawn thicker. To be checked numerically with the ratio of actual to regression fit by weekday and month.
+
+### Choice of K (annual Fourier terms)
+
+| K | AIC | BIC | AR / MA | Placebo 2019: mean error (z) | Placebo 2022: mean error (z) |
+|---|---|---|---|---|---|
+| 1 | −4546 | −4384 | 0.93 / −0.70 | −3.5% (−1.53) | −3.6% (−1.74) |
+| **2** | **−4630** | **−4457** | 0.64 / −0.44 | +1.0% (+1.24) | −0.8% (−0.81) |
+| 3 | −4627 | −4442 | 0.64 / −0.44 | +0.9% (+1.04) | −1.1% (−1.17) |
+
+- **K = 1 is too simple.** A pure sine cannot reproduce the seasonal shape. The AR term jumps to 0.93 to compensate, the placebo errors are both about −3.5% (the same direction), and the null spread of the June mean doubles (2.1–2.3% vs about 1%).
+- **K = 3 adds nothing.** The new terms are about 0 (p = 0.93 and 0.67), and AIC and BIC are slightly worse.
+- **K = 2 is used.** K was chosen by AIC/BIC. The placebo was only used as a check.
 
 ### Diagnostics
 
@@ -150,12 +163,13 @@ The June forecast is 30 steps ahead of the last observed day. The AR(1) correcti
 
 ### Logic
 
-1. **Error.** On the log scale, $\text{err}_t = \log y_t - \hat f_t$, where $\hat f_t$ is the forecast (the expected log value). Since $\text{err}_t = \log(y_t/e^{\hat f_t})$, the relative error is $e^{\text{err}_t}-1$. The June effect is $e^{\overline{\text{err}}}-1$.
+1. **Error.** On the log scale, $\text{err}_t = \log y_t - \hat f_t$, where $\hat f_t$ is the forecast (the expected log value). Positive means the actual is above the forecast. Since $\text{err}_t = \log(y_t/e^{\hat f_t})$, the relative error is $e^{\text{err}_t}-1$. The June effect is $e^{\overline{\text{err}}}-1$.
 2. **Why not compare the forecast to the actuals directly?** The forecast is the mean of each day's distribution, and the observed series is one draw from a sequence of autocorrelated distributions. The 30 daily errors are not independent, so $\text{sd}/\sqrt{30}$ is wrong.
 3. **Null distribution by simulation.** From the fitted model, 2000 June paths are simulated (`res.simulate`, `anchor="end"`, with the June exog), starting where the training data ended. Their autocorrelation comes from the estimated ARMA structure. The 30-day paths are centered on the forecast.
 4. **Compare like with like.** For each path, subtract it from the observed series and average over the 30 days. This gives 2000 values of the June-mean error. Their spread is how far the June mean wanders by chance if the model is right and nothing happened.
 5. **Test statistic.** $z = \text{mean}/\text{sd}$ of the 2000 values. This is a z-score, the distance of the observed June mean from the null center in null standard deviations. It does **not** use $\text{sd}/\sqrt{2000}$, because the number of simulated paths is arbitrary and would only inflate z.
-6. **Pass criterion.** The placebo passes if the observed June mean is within the central 95% of the null (|z| below about 2). A Monte Carlo p-value (share of null means at least as extreme) avoids assuming normality.
+6. **p-value.** $H_0$: no bias. The two-sided p-value is $2\,(1-\Phi(|z|))$, with the same $|z|$ on both tails because the normal is symmetric. A Monte Carlo p-value (share of null means at least as extreme) avoids assuming normality.
+7. **Pass criterion.** The placebo passes if the observed June mean is within the central 95% of the null (|z| below about 2, p above 0.05).
 
 ### What a pass means, and what it does not
 
@@ -164,16 +178,16 @@ The June forecast is 30 steps ahead of the last observed day. The AR(1) correcti
 - Two placebo Junes are only two real draws, so this catches gross problems but does not prove calibration. More placebo windows (rolling origins over other months) would give an empirical null without the model assumption.
 - In this step the fitted parameters are treated as exact. Parameter uncertainty (mainly the block B level, SE about 0.6%) will widen the null range.
 
-### Results
+### Results ($K=2$)
 
-| Year | Observed June mean error | Null sd of the June mean | z | Null 95% range |
-|---|---|---|---|---|
-| 2019 | +1.0% | 0.83% | +1.24 | about ±1.6% |
-| 2022 | −0.8% | 0.97% | −0.84 | about ±1.9% |
+| Year | Mean log error | Null sd of the June mean | z | Two-sided p | Null 95% range |
+|---|---|---|---|---|---|
+| 2019 | +0.0103 (+1.0%) | 0.0083 | +1.24 | 0.22 | about ±1.6% |
+| 2022 | −0.0080 (−0.8%) | 0.0099 | −0.81 | 0.42 | about ±1.9% |
 
-For 2022 the observed daily sd was 3.3% vs 3.8% simulated. The null sd of the June mean is about 0.8–1.0%, so with fixed parameters an effect has to exceed about ±1.6–1.9% to separate from noise, and about ±2.3–2.7% to be detected at 80% power. This is a rough figure and will widen with parameter uncertainty.
+Both placebos pass, and the errors have opposite signs, which looks like noise and not a consistent bias. For 2022 the observed daily sd was 3.3% vs 3.8% simulated.
 
-The null sd of the June mean is about 1%, so with fixed parameters an effect has to exceed about ±2% to separate from noise, and about ±2.7% to be detected at 80% power. This is a rough figure and will widen with parameter uncertainty.
+The null sd of the June mean is about 0.8–1.0%, so with fixed parameters an effect has to exceed about ±1.6–1.9% to separate from noise, and about ±2.3–2.8% to be detected at 80% power. This is a rough figure and will widen with parameter uncertainty.
 
 ![Daily relative forecast error, June 2019 and June 2022](placebo_errors.png)
 ![Kernel density of the daily relative errors](placebo_errors_kde.png)
@@ -182,20 +196,5 @@ The null sd of the June mean is about 1%, so with fixed parameters an effect has
 From the plots:
 
 - Daily errors are mostly within ±5%.
-- The mean errors of the two years have opposite signs, which looks like noise, not a consistent bias.
 - June 2022 drifts within the month, below zero early and above zero late, so its daily errors are strongly autocorrelated.
 
-## Remaining
-
-- [x] Run the simplified shared model (no interactions) and confirm the fit is as good
-- [x] Placebo forecasts for June 2019 and June 2022 from past data only
-- [x] Null distribution by simulation, z-score, and pass criterion (fixed parameters)
-- [ ] Add the 2019 numbers to the results table
-- [ ] Parameter draws from the estimated covariance in the simulation
-- [ ] Minimum detectable effect from the final null range
-- [ ] Optional: more placebo windows (rolling origins) for an empirical null
-- [ ] Drop null terms (Black Friday, Cyber Monday, BFCM weekend, launches) and compare AIC/BIC
-- [ ] Re-check K and the ARMA order (AIC/BIC)
-- [ ] Check whether the residual variance differs by block (H = 0.70)
-- [ ] Forecast June 2023 and estimate the effect with an interval
-- [ ] Uncertainty with autocorrelation-robust errors

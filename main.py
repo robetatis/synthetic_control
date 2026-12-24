@@ -2,6 +2,7 @@ import zipfile
 from pathlib import Path
 import pandas as pd
 import numpy as np
+from scipy.stats import norm
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 from dateutil.easter import easter
@@ -60,6 +61,7 @@ LAUNCHES = {
 }
 
 MODEL_ORDER = (1, 0, 1)
+K_FOURIER_SEASONAL = 2
 
 def _unzip_data(zip_path:Path, out_dir:Path) -> None:
 
@@ -146,17 +148,6 @@ def _add_launches(df: pd.DataFrame) -> pd.DataFrame:
 def _get_exog_columns(df:pd.DataFrame, endog_column:str) -> list:
     return [col for col in df.columns if col != endog_column]
 
-def fit_model(df:pd.DataFrame, order: tuple = (1,0,1)) -> SARIMAXResultsWrapper:
-    train = df.loc[:TRAIN_END]
-    exog_cols = _get_exog_columns(train, endog_column="logins")
-    model = SARIMAX(
-        np.log(train["logins"]),
-        exog=train[exog_cols],
-        order=order,
-        trend="n"
-    )
-    return model.fit(maxiter=500)
-
 def _raw_fit_and_resid(df: pd.DataFrame, res: SARIMAXResultsWrapper):
     fitted = np.exp(res.fittedvalues)
     resid = (df["logins"] - fitted).dropna()
@@ -176,14 +167,24 @@ def _plot_residual_hist_weekend(df:pd.DataFrame, res:SARIMAXResultsWrapper, png_
     fig.savefig(OUT_DIR / png_name, dpi=150)
     plt.close(fig)
 
-def _plot_fit(df:pd.DataFrame, res:SARIMAXResultsWrapper, png_name:str, xmin:str, xmax:str):
+def _plot_fit(df: pd.DataFrame, res: SARIMAXResultsWrapper, png_name: str, xmin: str, xmax: str):
     exog_cols = _get_exog_columns(df, endog_column="logins")
     beta = res.params[exog_cols]
     in_block = (df["block_A_intercept"] + df["block_B_intercept"]) > 0
     fitted = np.exp(df[exog_cols] @ beta).where(in_block & (df.index <= TRAIN_END))
 
+    # 95% prediction band for a single day's draw (log scale, then exp)
+    phi, psi, sigma2 = res.params["ar.L1"], res.params["ma.L1"], res.params["sigma2"]
+    sd_eta = np.sqrt(sigma2 * (1 + 2 * phi * psi + psi**2) / (1 - phi**2))
+    lo, hi = fitted * np.exp(-1.96 * sd_eta), fitted * np.exp(1.96 * sd_eta)
+
+    mask = fitted.notna() & df["logins"].notna()
+    coverage = ((df["logins"] >= lo) & (df["logins"] <= hi))[mask].mean()
+    print(f"95% prediction band coverage: {coverage:.3f}")   # expect about 0.95
+
     fig, ax = plt.subplots(figsize=(12, 4))
-    ax.plot(df.index, df["logins"], lw=1.5, label="observed")
+    ax.fill_between(df.index, lo, hi, color="red", alpha=0.15, label="95% prediction band")
+    ax.plot(df.index, df["logins"], lw=1.0, label="observed")
     ax.plot(df.index, fitted, color="red", lw=0.6, label="fitted")
     ax.set_xlim(pd.Timestamp(xmin), pd.Timestamp(xmax))
     ax.set_ylabel("total logins")
@@ -221,19 +222,6 @@ def _plot_obs_vs_pred(df:pd.DataFrame, results:SARIMAXResultsWrapper, png_name:s
     ax.set_ylabel('Observed')
     plt.savefig(png_name)
 
-def run_preprocessing():
-    _unzip_data(ZIP_PATH, OUT_DIR)
-    df_raw = _read_data(OUT_DIR / 'data/logins_deltap0.csv')
-    df = _compute_total_logins(df_raw)
-    df = _add_block_dummies_intercept(df)
-    df = _add_block_dummies_slope(df)
-    df = _add_weekday_dummies(df)
-    df = _add_seasonal(df, K=2)
-    df = _add_holidays(df)
-    df = _add_launches(df)
-
-    return df
-
 def _plot_resid_acf(res: SARIMAXResultsWrapper, png_name: str, lags: int = 30) -> None:
     resid = res.resid.dropna()
     fig, axes = plt.subplots(2, 1, figsize=(8, 6))
@@ -242,6 +230,30 @@ def _plot_resid_acf(res: SARIMAXResultsWrapper, png_name: str, lags: int = 30) -
     fig.tight_layout()
     fig.savefig(OUT_DIR / png_name, dpi=150)
     plt.close(fig)
+
+def run_preprocessing():
+    _unzip_data(ZIP_PATH, OUT_DIR)
+    df_raw = _read_data(OUT_DIR / 'data/logins_deltap0.csv')
+    df = _compute_total_logins(df_raw)
+    df = _add_block_dummies_intercept(df)
+    df = _add_block_dummies_slope(df)
+    df = _add_weekday_dummies(df)
+    df = _add_seasonal(df, K=K_FOURIER_SEASONAL)
+    df = _add_holidays(df)
+    df = _add_launches(df)
+
+    return df
+
+def fit_model(df:pd.DataFrame, order: tuple = (1,0,1)) -> SARIMAXResultsWrapper:
+    train = df.loc[:TRAIN_END]
+    exog_cols = _get_exog_columns(train, endog_column="logins")
+    model = SARIMAX(
+        np.log(train["logins"]),
+        exog=train[exog_cols],
+        order=order,
+        trend="n"
+    )
+    return model.fit(maxiter=500)
 
 def run_postprocessing(df:pd.DataFrame, results:SARIMAXResultsWrapper) -> None:
     print(results.summary())
@@ -270,21 +282,22 @@ def run_placebo_test(df):
         sims_array = np.asarray(sims).reshape(n, -1)
         sims_errors[year] = pd.DataFrame(actual.to_numpy()[:, None] - sims_array, index=df_placebo.index)
         log_error_means = sims_errors[year].mean(axis=0) # one mean per simulated path
-        print(year, log_error_means.shape)
 
-        # the test is the mean of the 2k means and their stdev
+        # the z-test is the mean of the 2k means / their stdev
         mean_log_errors = np.mean(log_error_means)
         std_log_errors = np.std(log_error_means)
-        print("Placebo test --------------")
-        print(f"mean +/- std of 2k simulations: {mean_log_errors:.4f} +/- {std_log_errors:.4f}")
-        print(f"z-value: {mean_log_errors/(std_log_errors):.3f}")
-
+        z_val = mean_log_errors/(std_log_errors)
+        p_norm = 2.0*(1.0 - norm.cdf(np.abs(z_val)))
+        print(f"\nPlacebo test, {year} --------------")
+        print(f"mean_log_error +/- std_log_error of 2k simulations: {mean_log_errors:.4f} +/- {std_log_errors:.4f}")
+        print(f"z-value: {z_val:.3f}")
+        print(f"p_norm = {p_norm:.3f}")
 
     fig, ax = plt.subplots(2, 1, figsize=(9, 5))
     for i, year in enumerate(sims_errors):
         ax[i].set_title(f"Log errors in 2k simulations, {year}")
-        for j in range(50):
-            ax[i].plot(sims_errors[year].index, sims_errors[year].iloc[:, j], color='gray', alpha=0.3)
+        for j in range(2000):
+            ax[i].plot(sims_errors[year].index, sims_errors[year].iloc[:, j], color='gray', alpha=0.003)
         ax[i].axhline(y=0, color='black')
         ax[i].xaxis.set_major_formatter(mdates.DateFormatter('%Y\n%m-%d'))
     plt.tight_layout()
@@ -294,8 +307,8 @@ def run_placebo_test(df):
 def main():
     df = run_preprocessing()
     run_placebo_test(df)
-    #res = fit_model(df, MODEL_ORDER)
-    #run_postprocessing(df, res)
+    res = fit_model(df, MODEL_ORDER)   
+    run_postprocessing(df, res)
 
 
 if __name__ == "__main__":
